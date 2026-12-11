@@ -1,0 +1,11 @@
+[project]
+name = "update-dns-meraki"
+version = "1.0.0"
+description = "Demo: local loopback page to set DHCP DNS on Meraki MX VLANs or MS L3 interfaces. Validate before use."
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Sandro Nardi" }]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

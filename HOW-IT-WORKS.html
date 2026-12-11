@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Update DHCP DNS works</title>
+  <style nonce="__NONCE__">
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f17;
+      --panel: #121826;
+      --line: #243049;
+      --text: #e6ebf5;
+      --muted: #8b97ad;
+      --accent: #4f8cff;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --skip: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    main { max-width: 920px; margin: 0 auto; padding: 28px 20px 64px; }
+    h1 { font-size: 1.7rem; margin: 0 0 8px; }
+    h2 { font-size: 1.25rem; margin: 36px 0 12px; }
+    h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+    p, li { color: var(--text); }
+    .lead { color: var(--muted); margin: 0 0 24px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin: 12px 0;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; }
+    .flow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+      margin: 16px 0;
+    }
+    .box, .diamond, .term {
+      max-width: 520px;
+      width: 100%;
+      border: 1px solid var(--line);
+      padding: 10px 14px;
+      text-align: center;
+      background: var(--panel);
+    }
+    .box { border-radius: 10px; }
+    .term { border-radius: 24px; }
+    .diamond {
+      border-radius: 4px;
+      background: #172033;
+      font-weight: 600;
+    }
+    .arrow {
+      color: var(--muted);
+      font-size: 1.2rem;
+      line-height: 1.2;
+      padding: 2px 0;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      width: 100%;
+      max-width: 760px;
+    }
+    .split .col { display: flex; flex-direction: column; align-items: center; }
+    .ok { border-color: #166534; }
+    .bad { border-color: #7f1d1d; }
+    .skip { border-color: #334155; }
+    .write { border-color: #1d4ed8; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.9rem; color: var(--muted); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line); }
+    .swatch.ok { background: #166534; }
+    .swatch.bad { background: #7f1d1d; }
+    .swatch.skip { background: #334155; }
+    .swatch.write { background: #1d4ed8; }
+    @media (max-width: 700px) {
+      .split { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>How Update DHCP DNS works</h1>
+  <p class="lead">A plain-language map of the local page: what you can choose, when the program writes to Dashboard, and when it refuses.</p>
+
+  <div class="card">
+    <p><strong>Demonstration only.</strong> This program is provided as is, for illustration and learning. You remain responsible for deciding whether to use it, whether it fits your network design and business needs, and whether it complies with the laws and the regulatory, security, and privacy requirements that apply to you. Validate it in a lab and check every result in Dashboard before relying on it.</p>
+  </div>
+
+  <div class="card">
+    <p>This program changes <strong>DHCP DNS servers on one VLAN</strong> across networks you pick. It runs only on your computer (<code>127.0.0.1</code>). It never writes the API key to disk. It will skip a network rather than guess, and it will show a write error rather than hide it.</p>
+  </div>
+
+  <h2>Options you have in the page</h2>
+  <table>
+    <thead>
+      <tr><th>Choice</th><th>What it does</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>API key</td>
+        <td>If <code>MK_CSM_KEY</code> holds a valid 40-character key, the page uses it. If it is missing or invalid, you paste a key once. The paste stays in memory until you stop the server.</td>
+      </tr>
+      <tr>
+        <td>Organization</td>
+        <td>Lists only orgs the key can see. After a scan, the org is locked until <strong>Start over</strong>.</td>
+      </tr>
+      <tr>
+        <td>Network tags (optional)</td>
+        <td>After you pick an organization the page lists every tag used by its appliance and switch networks, with a count. Tick the tags to narrow the scan, then choose <strong>any</strong> (the network has at least one ticked tag) or <strong>all</strong> (it has every ticked tag). Tags match whole names exactly, including upper and lower case. With nothing ticked, every network is scanned. If nothing matches, the scan stops and reads nothing. Locked after scan until <strong>Start over</strong>.</td>
+      </tr>
+      <tr>
+        <td>VLAN ID</td>
+        <td>The single VLAN to read and later update. Locked after scan until <strong>Start over</strong>. Valid range is 1–4094.</td>
+      </tr>
+      <tr>
+        <td>Scan VLAN</td>
+        <td>Reads every appliance and/or switch network in that org (or only those matching the tag filter) for that VLAN. The table appears only when the scan is finished.</td>
+      </tr>
+      <tr>
+        <td>Table columns</td>
+        <td>Network, Tags (the Dashboard network tags), MX DHCP, MX DNS, MS DHCP, MS DNS. A row is greyed out when neither MX nor MS is editable. That is worked out from these columns, not shown as a column of its own.</td>
+      </tr>
+      <tr>
+        <td>Select networks</td>
+        <td>Tick a checkbox or click anywhere on a row. Select as many as you need. Selections stay when you sort or refresh. <strong>Unselect all</strong> clears the selection. Greyed-out rows cannot be selected: their current DHCP setup is not editable as MX or as MS. <strong>Apply DNS</strong> stays disabled while any selected network cannot be fully updated as the chosen type; the page lists those networks.</td>
+      </tr>
+      <tr>
+        <td>Sort</td>
+        <td>Default is Network name A→Z on every new scan. Click a column header to sort; click again to reverse.</td>
+      </tr>
+      <tr>
+        <td>Refresh selected</td>
+        <td>Re-reads only the checked networks. Org and VLAN stay the same.</td>
+      </tr>
+      <tr>
+        <td>DNS servers</td>
+        <td>Shown after the table. Comma-separated IPv4 addresses, for example <code>8.8.8.8, 1.1.1.1</code>. IPv6 is rejected.</td>
+      </tr>
+      <tr>
+        <td>Apply to MX or MS</td>
+        <td>One radio at a time. MX updates appliance VLAN DNS. MS updates switch L3 interface DHCP DNS. A run never updates both.</td>
+      </tr>
+      <tr>
+        <td>Apply DNS</td>
+        <td>Writes to Dashboard for the selected networks. Each ends as OK, SKIPPED, or FAILED. One failure does not stop the rest. When the run ends, the table re-reads those networks. Check Dashboard afterward that other DHCP fields did not change.</td>
+      </tr>
+      <tr>
+        <td>Start over</td>
+        <td>Unlocks org and VLAN, clears the table, and starts the process again. Not available while a scan or update is running.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Overall flow</h2>
+  <p class="legend">
+    <span><i class="swatch write"></i> Write to Dashboard</span>
+    <span><i class="swatch ok"></i> Success / already matching</span>
+    <span><i class="swatch skip"></i> Skip (no write)</span>
+    <span><i class="swatch bad"></i> Fail (shown in the page)</span>
+  </p>
+
+  <div class="flow">
+    <div class="term">Start the local server on 127.0.0.1</div>
+    <div class="arrow">↓</div>
+    <div class="diamond">Is MK_CSM_KEY set to a valid 40-character key?</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box">Use the environment key</div>
+      </div>
+      <div class="col">
+        <div class="arrow">no / invalid</div>
+        <div class="box">Ask for a paste in the page</div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="box">Load organizations the key can access</div>
+    <div class="arrow">↓</div>
+    <div class="box">You pick an organization. The page loads the tags that organization uses.</div>
+    <div class="arrow">↓</div>
+    <div class="box">Optional: tick tags and choose “any” or “all”. Then enter a VLAN ID and Scan VLAN.</div>
+    <div class="arrow">↓</div>
+    <div class="box">Keep only the networks that match the tags (all networks when none is ticked). If none match, stop with a message.</div>
+    <div class="arrow">↓</div>
+    <div class="box">For each of those appliance or switch networks, read its tags and the MX and MS DHCP for that VLAN. A read error shows in that row; the scan continues. Wait until every network is fetched.</div>
+    <div class="arrow">↓</div>
+    <div class="box">Show the table (sorted by network name). Rows that neither MX nor MS can edit right now are greyed out and cannot be selected. You select rows, enter DNS servers, and choose MX or MS.</div>
+    <div class="arrow">↓</div>
+    <div class="diamond">Can every selected network be fully updated as the chosen type (MX or MS)?</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box skip">Apply DNS stays disabled. The page lists the networks that block it. Unselect them or switch the type.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box">Apply DNS is enabled</div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="diamond">Does the network belong to the selected organization? (checked again by the program at Apply)</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box bad">Fail. Nothing is changed.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box write">Apply DNS: GET live config, decide, then maybe PUT (see MX and MS below)</div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="term">Show OK / SKIPPED / FAILED per network, then re-read those networks so the table is current</div>
+  </div>
+
+  <h2>Every write, MX or MS</h2>
+  <p>Whenever the rules below say “write”, these steps run in order. Any “no” stops before Dashboard is changed.</p>
+  <p>The page's greyed-out rows and its disabled Apply button are a convenience based on the last scan. They are not the safety check. At Apply, the program reads the live configuration again and re-runs every exact check below, so a stale table can never cause a wrong write.</p>
+  <div class="flow">
+    <div class="diamond">Will the meraki SDK send every field of the body? (It silently leaves out fields it does not know.)</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box bad">Fail. Nothing is changed. Update the SDK.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="diamond">Was the “intent” record written to dhcp_changes.log?</div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box bad">Fail. Nothing is changed.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box write">PUT to Dashboard</div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="box">GET the config again and write the “result” record (before, after, any problems)</div>
+    <div class="arrow">↓</div>
+    <div class="diamond">DNS reads back as requested and no other field changed?</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box ok">OK</div>
+      </div>
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box bad">Fail: “DNS written but check Dashboard”, with the differences</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>What the scan does</h2>
+  <p>Scan is read-only. It does not change Dashboard. Networks without an appliance or a switch are omitted, and so are networks outside the tag filter you chose.</p>
+  <p>While reading, the scan also notes whether an Apply of each type could run on that network right now, using the exact rules in the MX and MS sections below. A row where neither type could run is greyed out and cannot be selected.</p>
+  <table>
+    <thead>
+      <tr><th>If this is true</th><th>MX column</th><th>MS column</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Network has an appliance</td>
+        <td>Live VLAN DHCP handling and DNS, or “VLANs not enabled” / “VLAN not found”</td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>Network has a switch</td>
+        <td>—</td>
+        <td>Each L3 interface on that VLAN (stack and standalone) with DHCP mode and custom DNS</td>
+      </tr>
+      <tr>
+        <td>No L3 interface on that VLAN</td>
+        <td>—</td>
+        <td>no L3 interface</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Apply: MX security appliance</h2>
+  <p>The program GETs the VLAN again. It does not trust the table. It writes only if both exact checks pass.</p>
+  <p>These same two checks decide whether a row can be selected for MX, and whether Apply stays enabled when MX is chosen.</p>
+  <div class="flow">
+    <div class="box">GET appliance VLAN (live)</div>
+    <div class="arrow">↓</div>
+    <div class="diamond">dhcpHandling is exactly “Run a DHCP server”?</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box skip">Skip. Do not change relay, client, or off.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="diamond">dnsNameservers is already specified IPv4 addresses (not Google / OpenDNS / upstream)?</div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box skip">Skip. The program will not switch a preset DNS mode to custom.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="diamond">Live DNS already equals the list you typed (same order)?</div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box ok">OK — already set. No PUT.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box write">Write only dnsNameservers (steps in “Every write” above).</div>
+      </div>
+    </div>
+  </div>
+  <p>If the GET or PUT fails, that network is marked failed. The next selected network still runs.</p>
+
+  <h2>Apply: MS switch</h2>
+  <p>The program looks at switch stacks and standalone switches. Each L3 interface on the chosen VLAN is checked on its own. The switch API replaces the whole DHCP object, so the PUT is a copy of the live GET with only <code>dnsCustomNameservers</code> changed.</p>
+  <div class="flow">
+    <div class="box">GET stack and standalone L3 interfaces on this VLAN</div>
+    <div class="arrow">↓</div>
+    <div class="diamond">dhcpMode is exactly dhcpServer?</div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box skip">Skip this interface (for example dhcpRelay or dhcpDisabled).</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="diamond">dnsNameserversOption is exactly custom?</div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box skip">Skip. Will not change Google / OpenDNS / proxy presets to custom.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="diamond">Live custom DNS already equals your list (same order)?</div>
+      </div>
+    </div>
+    <div class="split">
+      <div class="col">
+        <div class="arrow">yes</div>
+        <div class="box ok">OK — already set. No PUT.</div>
+      </div>
+      <div class="col">
+        <div class="arrow">no</div>
+        <div class="box write">Write the full DHCP object with dnsCustomNameservers changed (steps in “Every write” above).</div>
+      </div>
+    </div>
+  </div>
+  <p>If any interface write fails, the network is FAILED. Skips never hide a failed write. If at least one interface is OK and the rest are skipped, the network is OK. If every interface is skipped, or there is no L3 interface on that VLAN, the network is SKIPPED.</p>
+  <p>The page is stricter than the program here. For MS it lets you select a network, and keeps Apply enabled, only when <em>every</em> L3 interface on the VLAN passes both checks above, so an MS update does not end partly skipped. A network with no L3 interface on the VLAN, or with an interface that could not be read, is not selectable for MS.</p>
+
+  <h2>Why it skips instead of “fixing” DHCP</h2>
+  <div class="card">
+    <p>The rule is: <strong>match the exact Dashboard values that already mean “this VLAN uses specified name servers.”</strong> If the current mode is anything else, the program does not rewrite DHCP handling, DNS option, reserved ranges, fixed IPs, or DHCP options to make the update possible.</p>
+    <p>That is why Google DNS, OpenDNS, “use upstream,” DHCP relay, and “VLANs not enabled” appear in the table but are not updated. Changing those would be a different design, and this tool refuses that guess. A network whose DHCP setup cannot be edited as either MX or MS is greyed out and cannot be selected.</p>
+  </div>
+
+  <h2>What is written to disk</h2>
+  <table>
+    <thead>
+      <tr><th>File</th><th>When</th><th>Contents</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>application.log</code></td>
+        <td>As you scan and apply</td>
+        <td>Progress lines, each network outcome, and the run summary. Never the API key.</td>
+      </tr>
+      <tr>
+        <td><code>dhcp_changes.log</code></td>
+        <td>Before and after every write attempt</td>
+        <td>An “intent” record (time, organization id and name, resource title, live DHCP before, exact body to send), then a “result” record (before, a new GET after, and any problems or error).</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Both files are kept in the project folder. An “intent” with no “result” means the run was stopped mid-write: check that network in Dashboard. Skipped networks never reach a write, so they are not in <code>dhcp_changes.log</code>. They still show in the page results.</p>
+
+  <h2>What this program will not do</h2>
+  <ul>
+    <li>Listen on a public interface (bind is loopback only).</li>
+    <li>Create VLANs, enable VLANs, or turn on a DHCP server that is off.</li>
+    <li>Change DNS presets (Google, OpenDNS, upstream) into specified servers.</li>
+    <li>Update MX and MS in the same apply click.</li>
+    <li>Scan all VLANs at once (one VLAN ID per run).</li>
+    <li>Select every network with one button. Tick each network you want.</li>
+    <li>Let you select a network whose current DHCP setup it cannot edit, or apply while such a network, or one that cannot be edited as the chosen type, is in the selection.</li>
+    <li>Stop in the middle of a write when you press Ctrl+C. It waits for the running job unless you press Ctrl+C again.</li>
+  </ul>
+</main>
+</body>
+</html>
